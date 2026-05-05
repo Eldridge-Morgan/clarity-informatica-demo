@@ -1,0 +1,194 @@
+{
+  "migration_metadata": {
+    "repository": "Eldridge-Morgan/clarity-informatica-demo",
+    "source_system": "Informatica PowerCenter",
+    "source_database": "MySQL",
+    "target_database": "Snowflake",
+    "conversion_date": "2026-05-05",
+    "agent": "Kiro Migration Agent",
+    "total_source_files": 10,
+    "total_jobs_converted": 10,
+    "total_ddl_files": 10,
+    "total_test_cases": 184,
+    "test_results": "184 passed, 0 failed",
+    "spark_submit_results": "10/10 jobs succeeded"
+  },
+  "jobs": [
+    {
+      "source_file": "m_dim_department.xml",
+      "job_file": "output/jobs/m_dim_department.py",
+      "ddl_file": "output/ddl/dim_department.sql",
+      "source_tables": ["CLARITY_DEP"],
+      "target_table": "DIM_DEPARTMENT",
+      "transformations": [
+        "Source Qualifier (CLARITY_DEP)",
+        "Expression: derive DEPT_LABEL (IIF → F.when/otherwise with F.concat)"
+      ],
+      "status": "success",
+      "notes": "DEPT_LABEL derived as CONCAT(DEPT_ABBREVIATION, ' - ', DEPARTMENT_NAME) when abbreviation is not null"
+    },
+    {
+      "source_file": "m_dim_diagnosis.xml",
+      "job_file": "output/jobs/m_dim_diagnosis.py",
+      "ddl_file": "output/ddl/dim_diagnosis.sql",
+      "source_tables": ["CLARITY_EDG"],
+      "target_table": "DIM_DIAGNOSIS",
+      "transformations": [
+        "Source Qualifier (CLARITY_EDG)",
+        "Expression: pass-through"
+      ],
+      "status": "success",
+      "notes": "Direct load from CLARITY_EDG to DIM_DIAGNOSIS"
+    },
+    {
+      "source_file": "m_dim_provider.xml",
+      "job_file": "output/jobs/m_dim_provider.py",
+      "ddl_file": "output/ddl/dim_provider.sql",
+      "source_tables": ["CLARITY_SER"],
+      "target_table": "DIM_PROVIDER",
+      "transformations": [
+        "Source Qualifier (CLARITY_SER)",
+        "Expression: pass-through (DEA_NUMBER excluded from target)"
+      ],
+      "status": "success",
+      "notes": "DEA_NUMBER field present in source but not mapped to target"
+    },
+    {
+      "source_file": "m_dim_patient.xml",
+      "job_file": "output/jobs/m_dim_patient.py",
+      "ddl_file": "output/ddl/dim_patient.sql",
+      "source_tables": ["PATIENT", "CLARITY_SER"],
+      "target_table": "DIM_PATIENT",
+      "transformations": [
+        "Source Qualifier (PATIENT)",
+        "Filter: ISNULL(DEATH_DATE) → df.filter(F.col('DEATH_DATE').isNull())",
+        "Lookup: PCP provider name from CLARITY_SER → left join on CUR_PCP_PROV_ID = PROV_ID",
+        "Expression: FULL_NAME = CONCAT(PAT_FIRST_NAME, ' ', PAT_LAST_NAME) → F.concat",
+        "Expression: AGE = TRUNC(DATE_DIFF(SYSDATE, BIRTH_DATE, 'YY')) → F.floor(F.datediff / 365.25)",
+        "Expression: GENDER = DECODE(SEX_C, 1, 'Female', ...) → F.when chain"
+      ],
+      "status": "success",
+      "notes": "HIPAA-regulated table - no patient data is logged"
+    },
+    {
+      "source_file": "m_fact_encounter.xml",
+      "job_file": "output/jobs/m_fact_encounter.py",
+      "ddl_file": "output/ddl/fact_encounter.sql",
+      "source_tables": ["PAT_ENC", "CLARITY_DEP"],
+      "target_table": "FACT_ENCOUNTER",
+      "transformations": [
+        "Source Qualifier (PAT_ENC)",
+        "Filter: APPT_STATUS_C = 2 → df.filter(F.col('APPT_STATUS_C') == 2)",
+        "Lookup: department name from CLARITY_DEP → left join on DEPARTMENT_ID",
+        "Expression: ENC_TYPE = DECODE(ENC_TYPE_C, 1, 'Office Visit', 2, 'ED Visit', ...) → F.when chain",
+        "Expression: LOS_DAYS = IIF(ISNULL(LOS_DAYS), IIF(dates_not_null, DATEDIFF, 0), LOS_DAYS) → F.when/datediff"
+      ],
+      "status": "success",
+      "notes": "Filter only retains completed encounters (APPT_STATUS_C=2)"
+    },
+    {
+      "source_file": "m_fact_encounter_dx.xml",
+      "job_file": "output/jobs/m_fact_encounter_dx.py",
+      "ddl_file": "output/ddl/fact_encounter_dx.sql",
+      "source_tables": ["PAT_ENC", "HSP_ACCT_DX_LIST", "CLARITY_EDG"],
+      "target_table": "FACT_ENCOUNTER_DX",
+      "transformations": [
+        "Source Qualifier (PAT_ENC)",
+        "Source Qualifier (HSP_ACCT_DX_LIST)",
+        "Joiner (Normal/inner): PAT_ENC + HSP_ACCT_DX_LIST on PAT_ENC_CSN_ID",
+        "Lookup: diagnosis details from CLARITY_EDG → left join on DX_ID"
+      ],
+      "status": "success",
+      "notes": "Multi-source join with ICD code enrichment"
+    },
+    {
+      "source_file": "m_fact_adt_event.xml",
+      "job_file": "output/jobs/m_fact_adt_event.py",
+      "ddl_file": "output/ddl/fact_adt_event.sql",
+      "source_tables": ["CLARITY_ADT", "CLARITY_DEP"],
+      "target_table": "FACT_ADT_EVENT",
+      "transformations": [
+        "Source Qualifier (CLARITY_ADT)",
+        "Lookup: department name from CLARITY_DEP → left join on DEPARTMENT_ID",
+        "Expression: pass-through"
+      ],
+      "status": "success",
+      "notes": "ADT (Admit/Discharge/Transfer) event tracking"
+    },
+    {
+      "source_file": "m_fact_order.xml",
+      "job_file": "output/jobs/m_fact_order.py",
+      "ddl_file": "output/ddl/fact_order.sql",
+      "source_tables": ["ORDER_PROC", "CLARITY_SER"],
+      "target_table": "FACT_ORDER",
+      "transformations": [
+        "Source Qualifier (ORDER_PROC)",
+        "Lookup: ordering provider name from CLARITY_SER → left join on ORDERING_PROV_ID = PROV_ID",
+        "Expression: pass-through with ORDERING_PROV_NAME"
+      ],
+      "status": "success",
+      "notes": "Provider name enrichment via lookup join"
+    },
+    {
+      "source_file": "m_fact_readmission.xml",
+      "job_file": "output/jobs/m_fact_readmission.py",
+      "ddl_file": "output/ddl/fact_readmission.sql",
+      "source_tables": ["READMIT_30DAY", "PAT_ENC"],
+      "target_table": "FACT_READMISSION",
+      "transformations": [
+        "Source Qualifier (READMIT_30DAY)",
+        "Source Qualifier (PAT_ENC)",
+        "Filter: READMIT_FLAG = 1 → df.filter(F.col('READMIT_FLAG') == 1)",
+        "Joiner (Normal/inner): READMIT_30DAY + PAT_ENC on PAT_ENC_CSN_ID"
+      ],
+      "status": "success",
+      "notes": "30-day readmission analytics - filter retains only flagged readmissions"
+    },
+    {
+      "source_file": "m_agg_encounters_by_dept.xml",
+      "job_file": "output/jobs/m_agg_encounters_by_dept.py",
+      "ddl_file": "output/ddl/agg_encounters_by_dept.sql",
+      "source_tables": ["PAT_ENC", "CLARITY_DEP"],
+      "target_table": "AGG_ENCOUNTERS_BY_DEPT",
+      "transformations": [
+        "Source Qualifier (PAT_ENC)",
+        "Source Qualifier (CLARITY_DEP)",
+        "Joiner (Normal/inner): PAT_ENC + CLARITY_DEP on DEPARTMENT_ID",
+        "Aggregator: GROUP BY DEPARTMENT_ID, DEPARTMENT_NAME → COUNT, AVG(LOS_DAYS)"
+      ],
+      "status": "success",
+      "notes": "Aggregation mapping - COUNT(PAT_ENC_CSN_ID) and AVG(LOS_DAYS) by department"
+    }
+  ],
+  "transformation_mappings_applied": {
+    "Filter": "df.filter(condition)",
+    "Lookup Procedure": "df.join(lookup_df, on=..., how='left')",
+    "Joiner (Normal Join)": "df.join(other, on=..., how='inner')",
+    "Aggregator": "df.groupBy(keys).agg(...)",
+    "Expression (IIF)": "F.when(cond, true).otherwise(false)",
+    "Expression (DECODE)": "chain of F.when().when().otherwise()",
+    "Expression (CONCAT)": "F.concat(a, b, ...)",
+    "Expression (SYSDATE)": "F.current_date() / F.current_timestamp()",
+    "Expression (DATE_DIFF)": "F.datediff(end, start)"
+  },
+  "connectivity": {
+    "source": {
+      "type": "MySQL",
+      "driver": "com.mysql.cj.jdbc.Driver",
+      "method": "spark.read.jdbc()",
+      "credentials": "environment variables (MYSQL_*)"
+    },
+    "target": {
+      "type": "Snowflake",
+      "format": "net.snowflake.spark.snowflake",
+      "method": "df.write.format('net.snowflake.spark.snowflake').save()",
+      "mode": "overwrite",
+      "credentials": "environment variables (SNOWFLAKE_*)"
+    }
+  },
+  "compliance": {
+    "hipaa": "No patient data is logged or printed",
+    "credentials": "All credentials via environment variables - none hardcoded",
+    "idempotency": "All jobs use mode=overwrite"
+  }
+}

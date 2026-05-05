@@ -1,0 +1,7 @@
+AGENTS.md
+*.xml
+__pycache__/
+.pytest_cache/
+*.pyc
+.audit/
+spark-warehouse/
